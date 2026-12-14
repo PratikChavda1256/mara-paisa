@@ -101,6 +101,9 @@ function people() {
   }
   return Object.values(m).sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
 }
+const orphanIds = () => [...new Set(S.tx.flatMap(t => [t.acc, t.to]).filter(id => id && !S.accounts.some(a => a.id === id)))];
+const orphanBanner = () => { const o = orphanIds(); if (!o.length) return ''; const n = S.tx.filter(t => o.includes(t.acc) || o.includes(t.to)).length;
+  return `<div class="card" style="border:1px solid var(--y)"><b class="y">⚠ ${n} entries na account nathi</b><div class="mut" style="margin:4px 0 8px">Account delete thai gayu chhe pan entries bachi chhe. Account nu naam ane opening balance pacha nakho.</div><button class="btn ok sm" data-act="fixOrphans">Account Sudharo</button></div>`; };
 const accName = id => S.accounts.find(a => a.id === id)?.name || '?';
 const dematName = id => S.demats.find(a => a.id === id)?.name || '?';
 const ipoPnl = i => i.status === 'sold' ? ((+i.sellPrice || 0) - (+i.issuePrice || 0)) * (+i.qty || 0) : 0;
@@ -123,7 +126,7 @@ function txRow(t, showAcc = true) {
 }
 
 function vHome() {
-  if (!S.accounts.length) return `<h1>Swagat chhe 👋</h1><div class="card"><p>Pehla tamara bank account ane opening balance add karo.</p><button class="btn ok" data-act="addAcc">+ Bank Account Add Karo</button></div>`;
+  if (!S.accounts.length) return orphanBanner() + `<h1>Swagat chhe 👋</h1><div class="card"><p>Pehla tamara bank account ane opening balance add karo.</p><button class="btn ok" data-act="addAcc">+ Bank Account Add Karo</button></div>`;
   const td = today(), mo = td.slice(0, 7);
   const sum = (f) => S.tx.filter(f).reduce((s, t) => s + t.amount, 0);
   const inT = t => TYPES[t.type].sign > 0, outT = t => TYPES[t.type].sign < 0;
@@ -131,7 +134,7 @@ function vHome() {
   const pendIpo = S.ipos.filter(i => i.status === 'applied' || i.status === 'allotted').length;
   const hold = S.holdings.reduce((s, h) => s + h.qty * (h.ltp || h.avg), 0);
   const recent = [...S.tx].sort((a, b) => tkey(b).localeCompare(tkey(a))).slice(0, 6);
-  return `<div class="card"><div class="mut">Total Bank + Cash Balance</div><div class="big ${totalBalance() < 0 ? 'r' : ''}">${inr(totalBalance())}</div></div>
+  return orphanBanner() + `<div class="card"><div class="mut">Total Bank + Cash Balance</div><div class="big ${totalBalance() < 0 ? 'r' : ''}">${inr(totalBalance())}</div></div>
   <div class="grid"><div class="card"><div class="mut">Aaj Avak</div><b class="g">${inr(sum(t => t.date === td && inT(t)))}</b></div>
   <div class="card"><div class="mut">Aaj Kharch</div><b class="r">${inr(sum(t => t.date === td && outT(t)))}</b></div>
   <div class="card"><div class="mut">Aa Mahine Avak</div><b class="g">${inr(sum(t => t.date.startsWith(mo) && t.type === 'income'))}</b></div>
@@ -148,7 +151,7 @@ function vEntries() {
   list.sort((a, b) => tkey(b).localeCompare(tkey(a)));
   const days = {}; list.forEach(t => (days[t.date] = days[t.date] || []).push(t));
   const inS = list.filter(t => TYPES[t.type].sign > 0).reduce((s, t) => s + t.amount, 0), outS = list.filter(t => TYPES[t.type].sign < 0).reduce((s, t) => s + t.amount, 0);
-  return `<h1>Entries / Hisab</h1>
+  return orphanBanner() + `<h1>Entries / Hisab</h1>
   <div class="chips"><button class="btn sec sm" data-range="today">Aaj</button><button class="btn sec sm" data-range="yest">Kal</button><button class="btn sec sm" data-range="7">7 divas</button><button class="btn sec sm" data-range="month">Aa mahino</button><button class="btn sec sm" data-range="all">Badha</button></div>
   <div class="grid"><div><label>Thi (From)</label><input type="date" id="fFrom" value="${fFrom}"></div><div><label>Sudhi (To)</label><input type="date" id="fTo" value="${fTo}"></div></div>
   <select id="fAcc"><option value="all">Badha Accounts</option>${S.accounts.map(a => `<option value="${a.id}" ${fAcc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
@@ -261,6 +264,23 @@ function saveAcc() {
   if (editing) S.accounts = S.accounts.map(x => x.id === editing ? a : x); else S.accounts.push(a);
   save(); close(); render();
 }
+function orphanForm() {
+  const ids = orphanIds();
+  modal(`<h1>Account Sudharo</h1><div class="mut" style="margin-bottom:10px">Darek account mate naam ane opening balance (shuru ni rakam) nakho.</div>` + ids.map(id => {
+    const ts = S.tx.filter(t => t.acc === id || t.to === id), ex = ts[0];
+    return `<div class="card"><div class="mut">${ts.length} entries · jem ke ${esc(ex.cat || ex.person || TYPES[ex.type].label)} ${inr(ex.amount)} (${fdate(ex.date)})</div>
+    <label>Account naam</label><input data-oname="${id}" placeholder="jem ke SBI"><label>Opening Balance (₹)</label><input data-oopen="${id}" type="number" inputmode="decimal" value="0"></div>`;
+  }).join('') + `<div class="row"><span></span><span><button class="btn sec" data-act="close">Cancel</button> <button class="btn ok" data-act="saveOrphans">Save</button></span></div>`);
+}
+function saveOrphans() {
+  const add = [];
+  for (const id of orphanIds()) {
+    const name = document.querySelector(`[data-oname="${id}"]`).value.trim();
+    if (!name) return alert('Badha account nu naam nakho');
+    add.push({id, name, kind: 'bank', opening: parseFloat(document.querySelector(`[data-oopen="${id}"]`).value) || 0});
+  }
+  S.accounts.push(...add); save(); close(); render();
+}
 function dematForm(id) {
   const d = S.demats.find(x => x.id === id) || {name: '', broker: ''}; editing = id || null;
   modal(`<h1>Demat Account</h1><label>Naam (jem ke Mara, Papa nu)</label><input id="d_name" value="${esc(d.name)}"><label>Broker (Zerodha, Groww...)</label><input id="d_broker" value="${esc(d.broker)}">${btns(id, 'Demat')}`);
@@ -327,6 +347,7 @@ document.addEventListener('click', e => {
   if ((el = q('[data-act]'))) {
     const a = el.dataset.act, id = el.dataset.id;
     ({
+      fixOrphans: orphanForm, saveOrphans,
       close, saveAcc: () => saveAcc(), save: saveEntry, saveDemat, saveHolding, saveIpo,
       addAcc: () => accForm(), editAcc: () => accForm(id), addDemat: () => dematForm(), editDemat: () => dematForm(id),
       addHolding: () => holdingForm(id), editHolding: () => holdingForm(null, id), addIpo: () => ipoForm(), editIpo: () => ipoForm(id),
@@ -399,17 +420,20 @@ async function push() {
 async function start(user) {
   uid = user.uid; S._rev = S._rev || {};
   setStatus('Sync chalu thay chhe...', {email: user.email});
-  // pehli var: cloud ma data hoy ane local ma pan data hoy to puchho
+  // cloud no data pehla lavo; khali local data kyarey cloud par overwrite na thavo joiye
   const snaps = await Promise.all(KEYS.map(k => getDoc(ref(k))));
   const cloudHas = snaps.some(s => s.exists() && JSON.parse(s.data().items).length);
   const localHas = KEYS.some(k => S[k].length);
+  let upload = false;
   if (cloudHas && localHas && !S._synced) {
-    if (!confirm('Cloud ma pehlethi data chhe. OK = cloud no data vapro (aa device no local data replace thase). Cancel = aa device no data cloud ma upload karo.')) {
-      KEYS.forEach(k => last[k] = '');   // force upload
-    } else {
-      KEYS.forEach((k, i) => { if (snaps[i].exists()) { S[k] = JSON.parse(snaps[i].data().items); S._rev[k] = snaps[i].data().rev; last[k] = snaps[i].data().items; } });
-    }
+    upload = !confirm('Cloud ma pehlethi data chhe. OK = cloud no data vapro (aa device no local data replace thase). Cancel = aa device no data cloud ma upload karo.');
   }
+  KEYS.forEach((k, i) => {
+    const sn = snaps[i]; if (!sn.exists() || upload) return;
+    const d = sn.data(), remoteEmpty = JSON.parse(d.items).length === 0;
+    const takeRemote = S._synced ? d.rev > (S._rev[k] || 0) : !(remoteEmpty && S[k].length);
+    if (takeRemote) { S[k] = JSON.parse(d.items); S._rev[k] = d.rev; last[k] = d.items; }
+  });
   S._synced = true; localStorage.setItem(KEY, J(S));
   unsubs = KEYS.map(k => onSnapshot(ref(k), snap => {
     if (!snap.exists()) return;
