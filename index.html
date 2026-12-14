@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Mara Paisa - Account Manager</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--card2:#273449;--tx:#e2e8f0;--mut:#94a3b8;--g:#22c55e;--r:#ef4444;--b:#3b82f6;--y:#eab308;--bd:#334155}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:84px}
+#app{max-width:760px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:4px 0 12px}h2{font-size:15px;margin:18px 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.card{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big{font-size:28px;font-weight:700}.mut{color:var(--mut);font-size:13px}
+.g{color:var(--g)}.r{color:var(--r)}.y{color:var(--y)}.b{color:var(--b)}
+.item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd);cursor:pointer}
+.item:last-child{border:0}
+.day{display:flex;justify-content:space-between;color:var(--mut);font-size:13px;padding:10px 2px 4px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0b1220;border-top:1px solid var(--bd);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav div{display:flex;width:100%;max-width:760px}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 2px;font-size:11px;cursor:pointer}
+nav button b{display:block;font-size:20px;font-weight:400}
+nav button.on{color:var(--g)}
+.fab{position:fixed;right:18px;bottom:76px;width:56px;height:56px;border-radius:50%;background:var(--g);color:#052e16;border:0;font-size:32px;box-shadow:0 4px 14px #0008;z-index:6;cursor:pointer}
+button.btn{background:var(--b);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-size:15px;cursor:pointer}
+button.btn.sec{background:var(--card2);color:var(--tx)}button.btn.del{background:var(--r)}button.btn.ok{background:var(--g);color:#052e16}
+button.sm{padding:6px 10px;font-size:13px}
+input,select,textarea{width:100%;background:#0f172a;color:var(--tx);border:1px solid var(--bd);border-radius:10px;padding:10px;font-size:16px;margin:4px 0 10px}
+label{font-size:12px;color:var(--mut)}
+.modal{position:fixed;inset:0;background:#000a;z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--card);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
+@media(min-width:700px){.modal{align-items:center}.sheet{border-radius:18px}}
+.types{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+.types button{background:var(--card2);color:var(--tx);border:2px solid transparent;border-radius:10px;padding:8px 2px;font-size:12px;cursor:pointer}
+.types button.on{border-color:var(--g)}
+.tag{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--card2);color:var(--mut)}
+.chips{display:flex;gap:6px;overflow:auto;margin-bottom:10px}
+.chips button{white-space:nowrap}
+.empty{text-align:center;color:var(--mut);padding:24px 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<button class="fab" id="fab" title="New entry">+</button>
+<nav><div id="nav"></div></nav>
+<div id="modal"></div>
+
+<script>
+/* ============ DATA ============ */
+const KEY = 'mara_paisa_v1';
+const blank = () => ({accounts: [], tx: [], demats: [], holdings: [], ipos: []});
+let S = (() => { try { return Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { return blank(); } })();
+const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); window.Sync && window.Sync.push(); };
+window.SyncState = {user: null, status: 'Firebase load thay chhe...'};
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const inr = n => (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n * 100) / 100).toLocaleString('en-IN');
+const nowTime = () => new Date().toTimeString().slice(0, 5);
+const tkey = t => t.date + ' ' + (t.time || '00:00') + ' ' + t.id;
+const fdate = d => { const [y, m, dd] = d.split('-'); return `${dd}-${m}-${y}`; };
+const $ = id => document.getElementById(id);
+
+const TYPES = {
+  expense: {label: 'Kharch', sign: -1, person: false},
+  income: {label: 'Avak', sign: 1, person: false},
+  transfer: {label: 'Transfer', sign: 0, person: false},
+  lend: {label: 'Udhar Didha', sign: -1, person: true},
+  borrow: {label: 'Udhar Lidha', sign: 1, person: true},
+  recv: {label: 'Pachha Malya', sign: 1, person: true},
+  pay: {label: 'Pachha Aapya', sign: -1, person: true},
+};
+const IPO_ST = {applied: 'Applied', allotted: 'Allotted', notallotted: 'Not Allotted', sold: 'Sold'};
+
+/* ============ CALC ============ */
+function balance(accId) {
+  const a = S.accounts.find(x => x.id === accId); if (!a) return 0;
+  let b = +a.opening || 0;
+  for (const t of S.tx) {
+    const ty = TYPES[t.type]; if (!ty) continue;
+    if (t.type === 'transfer') { if (t.acc === accId) b -= t.amount; if (t.to === accId) b += t.amount; }
+    else if (t.acc === accId) b += ty.sign * t.amount;
+  }
+  return b;
+}
+const totalBalance = () => S.accounts.reduce((s, a) => s + balance(a.id), 0);
+function people() {
+  const m = {};
+  for (const t of S.tx) {
+    if (!TYPES[t.type]?.person) continue;
+    const k = t.person.trim().toLowerCase();
+    const o = m[k] || (m[k] = {name: t.person.trim(), net: 0, txs: []});
+    // net > 0 : he owes me
+    o.net += {lend: 1, recv: -1, borrow: -1, pay: 1}[t.type] * t.amount;
+    o.txs.push(t);
+  }
+  return Object.values(m).sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+}
+const accName = id => S.accounts.find(a => a.id === id)?.name || '?';
+const dematName = id => S.demats.find(a => a.id === id)?.name || '?';
+const ipoPnl = i => i.status === 'sold' ? ((+i.sellPrice || 0) - (+i.issuePrice || 0)) * (+i.qty || 0) : 0;
+
+/* ============ UI STATE ============ */
+let tab = 'home', fType = 'all', fAcc = 'all', fFrom = '', fTo = '', fQ = '', personView = null;
+const NAV = [['home', '🏠', 'Home'], ['entries', '📒', 'Entries'], ['people', '🤝', 'Udhar'], ['invest', '📈', 'Invest'], ['more', '⚙️', 'More']];
+
+function render() {
+  $('nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><b>${i}</b>${l}</button>`).join('');
+  $('fab').style.display = tab === 'invest' || tab === 'more' ? 'none' : '';
+  $('app').innerHTML = ({home: vHome, entries: vEntries, people: vPeople, invest: vInvest, more: vMore})[tab]();
+}
+
+function txRow(t, showAcc = true) {
+  const ty = TYPES[t.type]; const amt = t.type === 'transfer' ? 0 : ty.sign * t.amount;
+  const title = ty.person ? `${ty.label}: ${esc(t.person)}` : t.type === 'transfer' ? `Transfer → ${esc(accName(t.to))}` : esc(t.cat || ty.label);
+  return `<div class="item" data-edit="${t.id}"><div><div>${title}</div><div class="mut">${t.time ? t.time + ' · ' : ''}${showAcc ? esc(accName(t.acc)) : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></div>
+  <div class="${t.type === 'transfer' ? 'b' : amt > 0 ? 'g' : 'r'}"><b>${t.type === 'transfer' ? '' : amt > 0 ? '+' : '-'}${inr(t.amount)}</b></div></div>`;
+}
+
+function vHome() {
+  if (!S.accounts.length) return `<h1>Swagat chhe 👋</h1><div class="card"><p>Pehla tamara bank account ane opening balance add karo.</p><button class="btn ok" data-act="addAcc">+ Bank Account Add Karo</button></div>`;
+  const td = today(), mo = td.slice(0, 7);
+  const sum = (f) => S.tx.filter(f).reduce((s, t) => s + t.amount, 0);
+  const inT = t => TYPES[t.type].sign > 0, outT = t => TYPES[t.type].sign < 0;
+  const ppl = people(); const recv = ppl.filter(p => p.net > 0).reduce((s, p) => s + p.net, 0), owe = -ppl.filter(p => p.net < 0).reduce((s, p) => s + p.net, 0);
+  const pendIpo = S.ipos.filter(i => i.status === 'applied' || i.status === 'allotted').length;
+  const hold = S.holdings.reduce((s, h) => s + h.qty * (h.ltp || h.avg), 0);
+  const recent = [...S.tx].sort((a, b) => tkey(b).localeCompare(tkey(a))).slice(0, 6);
+  return `<div class="card"><div class="mut">Total Bank + Cash Balance</div><div class="big ${totalBalance() < 0 ? 'r' : ''}">${inr(totalBalance())}</div></div>
+  <div class="grid"><div class="card"><div class="mut">Aaj Avak</div><b class="g">${inr(sum(t => t.date === td && inT(t)))}</b></div>
+  <div class="card"><div class="mut">Aaj Kharch</div><b class="r">${inr(sum(t => t.date === td && outT(t)))}</b></div>
+  <div class="card"><div class="mut">Aa Mahine Avak</div><b class="g">${inr(sum(t => t.date.startsWith(mo) && t.type === 'income'))}</b></div>
+  <div class="card"><div class="mut">Aa Mahine Kharch</div><b class="r">${inr(sum(t => t.date.startsWith(mo) && t.type === 'expense'))}</b></div></div>
+  <h2>Accounts</h2>${S.accounts.map(a => `<div class="card row"><div>${esc(a.name)}<div class="mut">${a.kind === 'cash' ? 'Cash' : 'Bank'}</div></div><b class="${balance(a.id) < 0 ? 'r' : ''}">${inr(balance(a.id))}</b></div>`).join('')}
+  <h2>Udhar</h2><div class="grid"><div class="card" data-tab="people"><div class="mut">Mane Levana</div><b class="g">${inr(recv)}</b></div><div class="card" data-tab="people"><div class="mut">Mare Devana</div><b class="r">${inr(owe)}</b></div></div>
+  <h2>Investment</h2><div class="grid"><div class="card" data-tab="invest"><div class="mut">Holdings (current)</div><b>${inr(hold)}</b></div><div class="card" data-tab="invest"><div class="mut">IPO chalu</div><b>${pendIpo}</b></div></div>
+  <h2>Chhella Entries</h2><div class="card">${recent.map(t => txRow(t)).join('') || '<div class="empty">Koi entry nathi</div>'}</div>`;
+}
+
+function vEntries() {
+  let list = S.tx.filter(t => (fType === 'all' || t.type === fType) && (fAcc === 'all' || t.acc === fAcc || t.to === fAcc) && (!fFrom || t.date >= fFrom) && (!fTo || t.date <= fTo) &&
+    (!fQ || (t.note + ' ' + (t.cat || '') + ' ' + (t.person || '')).toLowerCase().includes(fQ.toLowerCase())));
+  list.sort((a, b) => tkey(b).localeCompare(tkey(a)));
+  const days = {}; list.forEach(t => (days[t.date] = days[t.date] || []).push(t));
+  const inS = list.filter(t => TYPES[t.type].sign > 0).reduce((s, t) => s + t.amount, 0), outS = list.filter(t => TYPES[t.type].sign < 0).reduce((s, t) => s + t.amount, 0);
+  return `<h1>Entries / Hisab</h1>
+  <div class="chips"><button class="btn sec sm" data-range="today">Aaj</button><button class="btn sec sm" data-range="yest">Kal</button><button class="btn sec sm" data-range="7">7 divas</button><button class="btn sec sm" data-range="month">Aa mahino</button><button class="btn sec sm" data-range="all">Badha</button></div>
+  <div class="grid"><div><label>Thi (From)</label><input type="date" id="fFrom" value="${fFrom}"></div><div><label>Sudhi (To)</label><input type="date" id="fTo" value="${fTo}"></div></div>
+  <select id="fAcc"><option value="all">Badha Accounts</option>${S.accounts.map(a => `<option value="${a.id}" ${fAcc === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+  <select id="fType"><option value="all">Badha Types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+  <input id="fQ" placeholder="Search (note, naam, category)" value="${esc(fQ)}">
+  <div class="card row"><span>Avak <b class="g">${inr(inS)}</b></span><span>Kharch <b class="r">${inr(outS)}</b></span><span>Net <b>${inr(inS - outS)}</b></span></div>
+  ${Object.keys(days).map(d => {
+    const di = days[d].filter(t => TYPES[t.type].sign > 0).reduce((s, t) => s + t.amount, 0), dout = days[d].filter(t => TYPES[t.type].sign < 0).reduce((s, t) => s + t.amount, 0);
+    return `<div class="day"><span>${fdate(d)} · ${['Ravi','Som','Mangal','Budh','Guru','Shukra','Shani'][new Date(d + 'T00:00').getDay()]}</span><span><span class="g">+${inr(di)}</span> <span class="r">-${inr(dout)}</span></span></div><div class="card">${days[d].map(t => txRow(t)).join('')}</div>`;
+  }).join('') || '<div class="empty">Koi entry malti nathi</div>'}`;
+}
+
+function vPeople() {
+  if (personView) {
+    const p = people().find(x => x.name.toLowerCase() === personView);
+    if (!p) { personView = null; return vPeople(); }
+    const rows = [...p.txs].sort((a, b) => tkey(a).localeCompare(tkey(b)));
+    let run = 0;
+    const lines = rows.map(t => { run += {lend: 1, recv: -1, borrow: -1, pay: 1}[t.type] * t.amount; return {t, run}; }).reverse();
+    return `<button class="btn sec sm" data-act="backPeople">← Back</button><h1 style="margin-top:10px">${esc(p.name)}</h1>
+    <div class="card"><div class="mut">${p.net > 0 ? 'Aa vyakti pase mare levana' : p.net < 0 ? 'Mare aa vyakti ne devana' : 'Hisab barabar'}</div><div class="big ${p.net > 0 ? 'g' : p.net < 0 ? 'r' : ''}">${inr(Math.abs(p.net))}</div>
+    <div style="margin-top:8px"><button class="btn sm ok" data-act="addFor" data-name="${esc(p.name)}">+ Entry</button></div></div>
+    <div class="card">${lines.map(({t, run}) => `<div class="item" data-edit="${t.id}"><div><div>${TYPES[t.type].label}</div><div class="mut">${fdate(t.date)}${t.time ? ' ' + t.time : ''} · ${esc(accName(t.acc))}${t.note ? ' · ' + esc(t.note) : ''}</div></div><div style="text-align:right"><b class="${TYPES[t.type].sign > 0 ? 'g' : 'r'}">${TYPES[t.type].sign > 0 ? '+' : '-'}${inr(t.amount)}</b><div class="mut">Baaki ${inr(run)}</div></div></div>`).join('')}</div>`;
+  }
+  const ppl = people();
+  return `<h1>Udhar / Statement</h1><div class="mut" style="margin-bottom:10px">Kone kitta aapya ane kitta levana — naam par tap karo to puro statement.</div>
+  ${ppl.map(p => `<div class="card row" data-person="${esc(p.name.toLowerCase())}" style="cursor:pointer"><div>${esc(p.name)}<div class="mut">${p.net > 0 ? 'Mane levana' : p.net < 0 ? 'Mare devana' : 'Barabar'}</div></div><b class="${p.net > 0 ? 'g' : p.net < 0 ? 'r' : ''}">${inr(Math.abs(p.net))}</b></div>`).join('') || '<div class="empty">Haju koi udhar entry nathi.<br>+ dabavi "Udhar Didha/Lidha" select karo.</div>'}`;
+}
+
+function vInvest() {
+  const dem = S.demats.map(d => {
+    const hs = S.holdings.filter(h => h.demat === d.id); const inv = hs.reduce((s, h) => s + h.qty * h.avg, 0), cur = hs.reduce((s, h) => s + h.qty * (h.ltp || h.avg), 0);
+    return `<div class="card"><div class="row"><div><b>${esc(d.name)}</b><div class="mut">${esc(d.broker || '')}</div></div><div><button class="btn sec sm" data-act="editDemat" data-id="${d.id}">Edit</button> <button class="btn sm" data-act="addHolding" data-id="${d.id}">+ Stock</button></div></div>
+    ${hs.map(h => { const pl = h.qty * ((h.ltp || h.avg) - h.avg); return `<div class="item" data-act="editHolding" data-id="${h.id}"><div>${esc(h.symbol)}<div class="mut">${h.qty} × ₹${h.avg} → ₹${h.ltp || h.avg}</div></div><b class="${pl >= 0 ? 'g' : 'r'}">${inr(pl)}</b></div>`; }).join('')}
+    <div class="row mut" style="margin-top:8px"><span>Invested ${inr(inv)}</span><span>Current ${inr(cur)}</span><b class="${cur - inv >= 0 ? 'g' : 'r'}">${inr(cur - inv)}</b></div></div>`;
+  }).join('') || '<div class="empty">Demat account add karo</div>';
+  const ipoPl = S.ipos.reduce((s, i) => s + ipoPnl(i), 0);
+  const ipos = [...S.ipos].sort((a, b) => b.date.localeCompare(a.date)).map(i => `<div class="item" data-act="editIpo" data-id="${i.id}"><div>${esc(i.name)} <span class="tag">${IPO_ST[i.status]}</span><div class="mut">${fdate(i.date)} · ${esc(dematName(i.demat))} · Blocked ${inr(+i.amount || 0)}${i.status !== 'applied' && i.status !== 'notallotted' ? ` · ${i.qty || 0} shares @ ₹${i.issuePrice || 0}` : ''}</div></div>
+    <b class="${ipoPnl(i) >= 0 ? 'g' : 'r'}">${i.status === 'sold' ? inr(ipoPnl(i)) : ''}</b></div>`).join('');
+  return `<div class="row"><h1>Demat Accounts</h1><button class="btn sm ok" data-act="addDemat">+ Demat</button></div>${dem}
+  <div class="row"><h2>IPO</h2><button class="btn sm ok" data-act="addIpo">+ IPO</button></div>
+  <div class="card"><div class="row mut"><span>Total IPO Profit (sold)</span><b class="${ipoPl >= 0 ? 'g' : 'r'}">${inr(ipoPl)}</b></div>${ipos || '<div class="empty">Koi IPO nathi</div>'}</div>`;
+}
+
+function vMore() {
+  return `<h1>Accounts & Settings</h1>
+  <div class="row"><h2>Bank / Cash Accounts</h2><button class="btn sm ok" data-act="addAcc">+ Add</button></div>
+  ${S.accounts.map(a => `<div class="card row" data-act="editAcc" data-id="${a.id}" style="cursor:pointer"><div>${esc(a.name)}<div class="mut">Opening ${inr(+a.opening || 0)}</div></div><b>${inr(balance(a.id))}</b></div>`).join('') || '<div class="empty">Koi account nathi</div>'}
+  <h2>Cloud Sync (Mobile ⇄ Laptop)</h2><div class="card">${SyncState.user
+    ? `<div>✅ <b>${esc(SyncState.user.email)}</b></div><div class="mut" style="margin:4px 0 10px">${esc(SyncState.status)}</div><button class="btn sec" data-act="logout">Logout</button>`
+    : `<div class="mut" style="margin-bottom:10px">${esc(SyncState.status)}<br>Mobile ane laptop banne ma same Google account thi login karo to data sync thase.</div><button class="btn ok" data-act="login">Google thi Login</button>`}</div>
+  <h2>Backup</h2><div class="card"><p class="mut">Data tamara phone/browser ma j save thay chhe. Mobile ane laptop vache data lai java mate Backup lo ane bijha device ma Restore karo.</p>
+  <button class="btn" data-act="export">⬇ Backup Download</button> <button class="btn sec" data-act="import">⬆ Restore</button><input type="file" id="file" accept=".json" style="display:none"></div>
+  <div class="card"><button class="btn del" data-act="wipe">Badho data delete karo</button></div>`;
+}
+
+/* ============ MODALS ============ */
+const modal = html => { $('modal').innerHTML = `<div class="modal" id="mbg"><div class="sheet">${html}</div></div>`; };
+const close = () => { $('modal').innerHTML = ''; };
+const val = id => $(id).value;
+const accOpts = (sel, skip) => S.accounts.filter(a => a.id !== skip).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+const dematOpts = sel => S.demats.map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+const btns = (id, extra = '') => `<div class="row" style="margin-top:6px">${id ? `<button class="btn del" data-del="${id}">Delete</button>` : '<span></span>'}<span><button class="btn sec" data-act="close">Cancel</button> <button class="btn ok" data-act="save${extra}">Save</button></span></div>`;
+
+let editing = null, curType = 'expense';
+function entryForm(t, presetName) {
+  if (!S.accounts.length) { alert('Pehla account add karo (More tab).'); return; }
+  editing = t ? t.id : null; curType = t ? t.type : 'expense';
+  t = t || {date: today(), time: nowTime(), acc: S.accounts[0].id, amount: '', note: '', cat: '', person: presetName || ''};
+  if (presetName && !editing) curType = 'lend';
+  modal(`<h1>${editing ? 'Entry Edit' : 'Navi Entry'}</h1>
+  <div class="types">${Object.entries(TYPES).map(([k, v]) => `<button data-type="${k}" class="${curType === k ? 'on' : ''}">${v.label}</button>`).join('')}</div>
+  <label>Amount (₹)</label><input id="f_amt" type="number" inputmode="decimal" value="${t.amount}" autofocus>
+  <div class="chips"><button class="btn sec sm" data-ago="0">Aaj</button><button class="btn sec sm" data-ago="1">Kal</button><button class="btn sec sm" data-ago="2">Parso</button></div>
+  <div class="grid"><div><label>Date</label><input id="f_date" type="date" value="${t.date}"></div><div><label>Time</label><input id="f_time" type="time" value="${t.time || '00:00'}"></div></div>
+  <label id="l_acc">Account</label><select id="f_acc">${accOpts(t.acc)}</select>
+  <div id="w_to"><label>Transfer To</label><select id="f_to">${accOpts(t.to, t.acc)}</select></div>
+  <div id="w_person"><label>Vyakti nu naam</label><input id="f_person" list="plist" value="${esc(t.person)}"><datalist id="plist">${people().map(p => `<option value="${esc(p.name)}">`).join('')}</datalist></div>
+  <div id="w_cat"><label>Category</label><input id="f_cat" list="clist" value="${esc(t.cat)}" placeholder="Jem ke Khana, Petrol, Pagar..."><datalist id="clist">${[...new Set(S.tx.map(x => x.cat).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+  <label>Note</label><input id="f_note" value="${esc(t.note)}">${btns(editing)}`);
+  typeUI();
+}
+function typeUI() {
+  const ty = TYPES[curType];
+  $('w_to').style.display = curType === 'transfer' ? '' : 'none';
+  $('w_person').style.display = ty.person ? '' : 'none';
+  $('w_cat').style.display = ty.person || curType === 'transfer' ? 'none' : '';
+  $('l_acc').textContent = curType === 'transfer' ? 'From Account' : 'Account';
+  document.querySelectorAll('[data-type]').forEach(b => b.classList.toggle('on', b.dataset.type === curType));
+}
+function saveEntry() {
+  const amount = parseFloat(val('f_amt')); if (!(amount > 0)) return alert('Amount nakho');
+  const t = {id: editing || uid(), type: curType, amount, date: val('f_date') || today(), time: val('f_time') || nowTime(), acc: val('f_acc'), note: val('f_note').trim()};
+  if (curType === 'transfer') { t.to = val('f_to'); if (t.to === t.acc) return alert('Alag account select karo'); }
+  else if (TYPES[curType].person) { t.person = val('f_person').trim(); if (!t.person) return alert('Naam nakho'); }
+  else t.cat = val('f_cat').trim();
+  if (editing) S.tx = S.tx.map(x => x.id === editing ? t : x); else S.tx.push(t);
+  save(); close(); render();
+}
+
+function accForm(id) {
+  const a = S.accounts.find(x => x.id === id) || {name: '', opening: '', kind: 'bank'}; editing = id || null;
+  modal(`<h1>${id ? 'Account Edit' : 'Navu Account'}</h1><label>Naam (jem ke SBI, HDFC, Cash)</label><input id="a_name" value="${esc(a.name)}">
+  <label>Prakar</label><select id="a_kind"><option value="bank" ${a.kind === 'bank' ? 'selected' : ''}>Bank</option><option value="cash" ${a.kind === 'cash' ? 'selected' : ''}>Cash</option></select>
+  <label>Opening Balance (₹) — shuru ni rakam</label><input id="a_open" type="number" inputmode="decimal" value="${a.opening}">${btns(id, 'Acc')}`);
+}
+function saveAcc() {
+  const name = val('a_name').trim(); if (!name) return alert('Naam nakho');
+  const a = {id: editing || uid(), name, kind: val('a_kind'), opening: parseFloat(val('a_open')) || 0};
+  if (editing) S.accounts = S.accounts.map(x => x.id === editing ? a : x); else S.accounts.push(a);
+  save(); close(); render();
+}
+function dematForm(id) {
+  const d = S.demats.find(x => x.id === id) || {name: '', broker: ''}; editing = id || null;
+  modal(`<h1>Demat Account</h1><label>Naam (jem ke Mara, Papa nu)</label><input id="d_name" value="${esc(d.name)}"><label>Broker (Zerodha, Groww...)</label><input id="d_broker" value="${esc(d.broker)}">${btns(id, 'Demat')}`);
+}
+function saveDemat() {
+  const name = val('d_name').trim(); if (!name) return alert('Naam nakho');
+  const d = {id: editing || uid(), name, broker: val('d_broker').trim()};
+  if (editing) S.demats = S.demats.map(x => x.id === editing ? d : x); else S.demats.push(d);
+  save(); close(); render();
+}
+function holdingForm(demat, id) {
+  const h = S.holdings.find(x => x.id === id) || {demat, symbol: '', qty: '', avg: '', ltp: ''}; editing = id || null;
+  modal(`<h1>Stock / Holding</h1><label>Stock Naam</label><input id="h_sym" value="${esc(h.symbol)}"><label>Quantity</label><input id="h_qty" type="number" inputmode="decimal" value="${h.qty}">
+  <label>Average Buy Price (₹)</label><input id="h_avg" type="number" inputmode="decimal" value="${h.avg}"><label>Current Price (₹) — jate update karo</label><input id="h_ltp" type="number" inputmode="decimal" value="${h.ltp}">
+  <input type="hidden" id="h_demat" value="${h.demat}">${btns(id, 'Holding')}`);
+}
+function saveHolding() {
+  const h = {id: editing || uid(), demat: val('h_demat'), symbol: val('h_sym').trim(), qty: parseFloat(val('h_qty')) || 0, avg: parseFloat(val('h_avg')) || 0, ltp: parseFloat(val('h_ltp')) || 0};
+  if (!h.symbol) return alert('Stock naam nakho');
+  if (editing) S.holdings = S.holdings.map(x => x.id === editing ? h : x); else S.holdings.push(h);
+  save(); close(); render();
+}
+function ipoForm(id) {
+  if (!S.demats.length) { alert('Pehla Demat account add karo.'); return; }
+  const i = S.ipos.find(x => x.id === id) || {name: '', date: today(), demat: S.demats[0].id, amount: '', status: 'applied', qty: '', issuePrice: '', sellPrice: ''}; editing = id || null;
+  modal(`<h1>IPO</h1><label>IPO Naam</label><input id="i_name" value="${esc(i.name)}"><label>Apply Date</label><input id="i_date" type="date" value="${i.date}">
+  <label>Demat Account</label><select id="i_demat">${dematOpts(i.demat)}</select><label>Blocked Amount (₹)</label><input id="i_amt" type="number" inputmode="decimal" value="${i.amount}">
+  <label>Status</label><select id="i_st">${Object.entries(IPO_ST).map(([k, v]) => `<option value="${k}" ${i.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <label>Allotted Shares</label><input id="i_qty" type="number" value="${i.qty}"><label>Issue Price (₹)</label><input id="i_ip" type="number" inputmode="decimal" value="${i.issuePrice}">
+  <label>Sell Price (₹) — vechya pachi</label><input id="i_sp" type="number" inputmode="decimal" value="${i.sellPrice}">${btns(id, 'Ipo')}`);
+}
+function saveIpo() {
+  const i = {id: editing || uid(), name: val('i_name').trim(), date: val('i_date'), demat: val('i_demat'), amount: parseFloat(val('i_amt')) || 0, status: val('i_st'), qty: parseFloat(val('i_qty')) || 0, issuePrice: parseFloat(val('i_ip')) || 0, sellPrice: parseFloat(val('i_sp')) || 0};
+  if (!i.name) return alert('Naam nakho');
+  if (editing) S.ipos = S.ipos.map(x => x.id === editing ? i : x); else S.ipos.push(i);
+  save(); close(); render();
+}
+
+/* ============ EVENTS ============ */
+document.addEventListener('click', e => {
+  const q = s => e.target.closest(s);
+  let el;
+  if (e.target.id === 'mbg') return close();
+  if (q('#fab')) return entryForm();
+  if ((el = q('[data-tab]'))) { tab = el.dataset.tab; personView = null; return render(); }
+  if ((el = q('[data-range]'))) {
+    const r = el.dataset.range, t = today(), ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+    if (r === 'today') { fFrom = fTo = t; } else if (r === 'yest') { fFrom = fTo = ago(1); } else if (r === '7') { fFrom = ago(6); fTo = t; }
+    else if (r === 'month') { fFrom = t.slice(0, 8) + '01'; fTo = t; } else { fFrom = fTo = ''; }
+    return render();
+  }
+  if ((el = q('[data-ago]'))) { const d = new Date(); d.setDate(d.getDate() - +el.dataset.ago); $('f_date').value = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); return; }
+  if ((el = q('[data-type]'))) { curType = el.dataset.type; return typeUI(); }
+  if ((el = q('[data-person]'))) { personView = el.dataset.person; return render(); }
+  if ((el = q('[data-del]'))) {
+    if (!confirm('Pakka delete karvu?')) return;
+    const id = el.dataset.del;
+    S.tx = S.tx.filter(x => x.id !== id);
+    if (S.accounts.some(a => a.id === id)) { if (S.tx.some(t => t.acc === id || t.to === id)) return alert('Aa account ma entries chhe, pehla te delete karo.'); S.accounts = S.accounts.filter(a => a.id !== id); }
+    S.demats = S.demats.filter(x => x.id !== id); S.holdings = S.holdings.filter(x => x.id !== id && x.demat !== id); S.ipos = S.ipos.filter(x => x.id !== id);
+    save(); close(); return render();
+  }
+  if ((el = q('[data-edit]'))) return entryForm(S.tx.find(t => t.id === el.dataset.edit));
+  if ((el = q('[data-act]'))) {
+    const a = el.dataset.act, id = el.dataset.id;
+    ({
+      close, saveAcc: () => saveAcc(), save: saveEntry, saveDemat, saveHolding, saveIpo,
+      addAcc: () => accForm(), editAcc: () => accForm(id), addDemat: () => dematForm(), editDemat: () => dematForm(id),
+      addHolding: () => holdingForm(id), editHolding: () => holdingForm(null, id), addIpo: () => ipoForm(), editIpo: () => ipoForm(id),
+      backPeople: () => { personView = null; render(); }, addFor: () => entryForm(null, el.dataset.name),
+      export: () => { const b = new Blob([JSON.stringify(S, null, 1)], {type: 'application/json'}); const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = `mara-paisa-backup-${today()}.json`; l.click(); },
+      import: () => $('file').click(),
+      login: () => window.Sync ? window.Sync.login() : alert('Firebase haju load thayu nathi. Internet check karo.'),
+      logout: () => window.Sync && window.Sync.logout(),
+      wipe: () => { if (confirm('Badho data delete thase! Pakka?') && confirm('Chhelli vaar puchhu chhu. Backup lidhu chhe?')) { S = blank(); save(); render(); } },
+    })[a]?.();
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'fQ') { fQ = e.target.value; const p = e.target.selectionStart; render(); const n = $('fQ'); n.focus(); n.setSelectionRange(p, p); }
+});
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'fFrom') { fFrom = e.target.value; render(); }
+  if (id === 'fTo') { fTo = e.target.value; render(); }
+  if (id === 'fAcc') { fAcc = e.target.value; render(); }
+  if (id === 'fType') { fType = e.target.value; render(); }
+  if (id === 'f_acc' && curType === 'transfer') $('f_to').innerHTML = accOpts(null, e.target.value);
+  if (id === 'file') {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { try { const d = JSON.parse(r.result); if (!Array.isArray(d.tx) || !Array.isArray(d.accounts)) throw 0; if (confirm('Current data replace thase. Aagal vadhvu?')) { S = Object.assign(blank(), d); save(); render(); } } catch (x) { alert('Aa sachi backup file nathi.'); } };
+    r.readAsText(f);
+  }
+});
+
+window.rerender = render;
+render();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
+import {getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
+import {initializeFirestore, persistentLocalCache, doc, setDoc, getDoc, onSnapshot} from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDje2QiWrYJp5lmA9u_kbUfFwy0zXs_Pes",
+  authDomain: "mara-paisa.firebaseapp.com",
+  projectId: "mara-paisa",
+  storageBucket: "mara-paisa.firebasestorage.app",
+  messagingSenderId: "867211955950",
+  appId: "1:867211955950:web:61d696f4e2bbbcf564edff"
+};
+const KEYS = ['accounts', 'tx', 'demats', 'holdings', 'ipos'];
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = initializeFirestore(app, {localCache: persistentLocalCache()});
+let uid = null, unsubs = [], last = {};
+const J = x => JSON.stringify(x);
+const ref = k => doc(db, 'users', uid, 'data', k);
+const setStatus = (s, user) => { SyncState.status = s; if (user !== undefined) SyncState.user = user; window.rerender && window.rerender(); };
+
+async function push() {
+  if (!uid) return;
+  S._rev = S._rev || {};
+  for (const k of KEYS) {
+    const j = J(S[k]);
+    if (j === last[k]) continue;
+    last[k] = j; S._rev[k] = Date.now();
+    try { await setDoc(ref(k), {items: j, rev: S._rev[k]}); setStatus('Sync thayu ✓'); }
+    catch (e) { setStatus('Sync error: ' + e.code); }
+  }
+  localStorage.setItem(KEY, J(S));
+}
+
+async function start(user) {
+  uid = user.uid; S._rev = S._rev || {};
+  setStatus('Sync chalu thay chhe...', {email: user.email});
+  // pehli var: cloud ma data hoy ane local ma pan data hoy to puchho
+  const snaps = await Promise.all(KEYS.map(k => getDoc(ref(k))));
+  const cloudHas = snaps.some(s => s.exists() && JSON.parse(s.data().items).length);
+  const localHas = KEYS.some(k => S[k].length);
+  if (cloudHas && localHas && !S._synced) {
+    if (!confirm('Cloud ma pehlethi data chhe. OK = cloud no data vapro (aa device no local data replace thase). Cancel = aa device no data cloud ma upload karo.')) {
+      KEYS.forEach(k => last[k] = '');   // force upload
+    } else {
+      KEYS.forEach((k, i) => { if (snaps[i].exists()) { S[k] = JSON.parse(snaps[i].data().items); S._rev[k] = snaps[i].data().rev; last[k] = snaps[i].data().items; } });
+    }
+  }
+  S._synced = true; localStorage.setItem(KEY, J(S));
+  unsubs = KEYS.map(k => onSnapshot(ref(k), snap => {
+    if (!snap.exists()) return;
+    const d = snap.data();
+    if (d.rev > (S._rev[k] || 0) && d.items !== J(S[k])) {
+      S[k] = JSON.parse(d.items); S._rev[k] = d.rev; last[k] = d.items;
+      localStorage.setItem(KEY, J(S)); window.rerender();
+    }
+  }, e => setStatus('Sync error: ' + e.code)));
+  await push();
+  setStatus('Sync thayu ✓');
+  window.rerender();
+}
+
+window.Sync = {
+  push,
+  login: async () => { try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { alert('Login na thayu: ' + e.code); } },
+  logout: async () => { unsubs.forEach(u => u()); unsubs = []; uid = null; last = {}; S._synced = false; await signOut(auth); setStatus('Login karo', null); },
+};
+onAuthStateChanged(auth, u => u ? start(u) : (uid = null, setStatus('Login nathi karyu', null)));
+</script>
+</body>
+</html>
